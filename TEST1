@@ -1,0 +1,1272 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local ParentGui = (gethui and gethui()) or game:GetService("CoreGui")
+
+local old = ParentGui:FindFirstChild("SoranessStyleHub")
+if old then
+	old:Destroy()
+end
+
+local Theme = {
+	Bg = Color3.fromRGB(13, 13, 14),
+	Sidebar = Color3.fromRGB(17, 17, 19),
+	Card = Color3.fromRGB(23, 23, 26),
+	Pill = Color3.fromRGB(30, 30, 34),
+	Hover = Color3.fromRGB(36, 36, 41),
+	Stroke = Color3.fromRGB(44, 44, 49),
+	Text = Color3.fromRGB(245, 245, 247),
+	SubText = Color3.fromRGB(145, 145, 153),
+	Green = Color3.fromRGB(72, 199, 142),
+	Red = Color3.fromRGB(235, 95, 95),
+}
+
+local function tween(obj, info, props)
+	local t = TweenService:Create(obj, info, props)
+	t:Play()
+	return t
+end
+
+local Smooth = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local Fast = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function create(class, props, children)
+	local inst = Instance.new(class)
+	for k, v in pairs(props or {}) do
+		inst[k] = v
+	end
+	for _, ch in ipairs(children or {}) do
+		ch.Parent = inst
+	end
+	return inst
+end
+
+local function corner(p, r)
+	return create("UICorner", { CornerRadius = UDim.new(0, r or 12), Parent = p })
+end
+
+local function stroke(p, col, th, trans)
+	return create("UIStroke", {
+		Color = col or Theme.Stroke,
+		Thickness = th or 1,
+		Transparency = trans or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = p,
+	})
+end
+
+local Gui = create("ScreenGui", {
+	Name = "SoranessStyleHub",
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	Parent = ParentGui,
+})
+
+-- Состояние скрипта
+local State = {
+	Minimized = false,
+	CurrentTab = "Home",
+	RunningCount = 0,
+	SavedPos = UDim2.fromOffset(180, 90),
+	MainSize = Vector2.new(820, 520),
+	IslandPos = UDim2.new(0.5, -135, 0, 14),
+}
+
+-- =========================================================
+-- 1. GHOST PREVIEW (Рамка с уголками при перетаскивании)
+-- =========================================================
+local Ghost = create("Frame", {
+	Name = "DragGhost",
+	Size = UDim2.fromOffset(State.MainSize.X, State.MainSize.Y),
+	Position = State.SavedPos,
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BackgroundTransparency = 0.96,
+	Visible = false,
+	ZIndex = 50,
+	Parent = Gui,
+})
+corner(Ghost, 14)
+stroke(Ghost, Color3.fromRGB(255, 255, 255), 1, 0.55)
+
+-- Белые уголки прицела как на скриншоте
+local function makeBracket(anchorX, anchorY, posX, posY)
+	local holder = create("Frame", {
+		Size = UDim2.fromOffset(16, 16),
+		AnchorPoint = Vector2.new(anchorX, anchorY),
+		Position = UDim2.new(posX, anchorX == 0 and 8 or -8, posY, anchorY == 0 and 8 or -8),
+		BackgroundTransparency = 1,
+		ZIndex = 51,
+		Parent = Ghost,
+	})
+	create("Frame", {
+		Size = UDim2.fromOffset(14, 2),
+		Position = UDim2.new(anchorX, 0, anchorY, 0),
+		AnchorPoint = Vector2.new(anchorX, anchorY),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		ZIndex = 51,
+		Parent = holder,
+	})
+	create("Frame", {
+		Size = UDim2.fromOffset(2, 14),
+		Position = UDim2.new(anchorX, 0, anchorY, 0),
+		AnchorPoint = Vector2.new(anchorX, anchorY),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		ZIndex = 51,
+		Parent = holder,
+	})
+end
+makeBracket(0, 0, 0, 0)
+makeBracket(1, 0, 1, 0)
+makeBracket(0, 1, 0, 1)
+makeBracket(1, 1, 1, 1)
+
+-- =========================================================
+-- 2. ГЛАВНОЕ ОКНО
+-- =========================================================
+local Main = create("Frame", {
+	Name = "MainWindow",
+	Size = UDim2.fromOffset(State.MainSize.X, State.MainSize.Y),
+	Position = State.SavedPos,
+	BackgroundColor3 = Theme.Bg,
+	ClipsDescendants = true,
+	ZIndex = 10,
+	Parent = Gui,
+})
+corner(Main, 14)
+stroke(Main, Theme.Stroke, 1)
+
+-- Перетаскивание главного окна через Ghost + примагничивание к краям
+local function attachGhostDrag(dragHandle)
+	local dragging = false
+	local dragStart, startOffset, targetPos
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 and not State.Minimized then
+			dragging = true
+			dragStart = input.Position
+			startOffset = Vector2.new(Main.AbsolutePosition.X, Main.AbsolutePosition.Y)
+			Ghost.Size = Main.Size
+			Ghost.Position = UDim2.fromOffset(startOffset.X, startOffset.Y)
+			Ghost.Visible = true
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local delta = input.Position - dragStart
+			local vp = workspace.CurrentCamera.ViewportSize
+			local rawX = startOffset.X + delta.X
+			local rawY = startOffset.Y + delta.Y
+
+			-- Магнит к краям экрана (порог 24px)
+			local snap = 24
+			local margin = 16
+			if math.abs(rawX - margin) < snap then rawX = margin end
+			if math.abs((rawX + State.MainSize.X) - (vp.X - margin)) < snap then
+				rawX = vp.X - State.MainSize.X - margin
+			end
+			if math.abs(rawY - margin) < snap then rawY = margin end
+			if math.abs((rawY + State.MainSize.Y) - (vp.Y - margin)) < snap then
+				rawY = vp.Y - State.MainSize.Y - margin
+			end
+
+			rawX = math.clamp(rawX, 8, math.max(8, vp.X - State.MainSize.X - 8))
+			rawY = math.clamp(rawY, 8, math.max(8, vp.Y - State.MainSize.Y - 8))
+
+			targetPos = UDim2.fromOffset(rawX, rawY)
+			tween(Ghost, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = targetPos,
+			})
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = false
+			Ghost.Visible = false
+			if targetPos then
+				State.SavedPos = targetPos
+				tween(Main, Smooth, { Position = targetPos })
+			end
+		end
+	end)
+end
+
+-- Сайдбар
+local Sidebar = create("Frame", {
+	Size = UDim2.new(0, 185, 1, 0),
+	BackgroundColor3 = Theme.Sidebar,
+	BorderSizePixel = 0,
+	ZIndex = 11,
+	Parent = Main,
+})
+create("Frame", {
+	Size = UDim2.new(0, 1, 1, 0),
+	Position = UDim2.new(1, 0, 0, 0),
+	BackgroundColor3 = Theme.Stroke,
+	BorderSizePixel = 0,
+	ZIndex = 12,
+	Parent = Sidebar,
+})
+
+local BrandHeader = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 62),
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+	Parent = Sidebar,
+})
+attachGhostDrag(BrandHeader)
+
+local LogoIcon = create("Frame", {
+	Size = UDim2.fromOffset(28, 28),
+	Position = UDim2.fromOffset(16, 17),
+	BackgroundColor3 = Theme.Text,
+	ZIndex = 13,
+	Parent = BrandHeader,
+})
+corner(LogoIcon, 7)
+create("TextLabel", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Text = "S",
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextColor3 = Theme.Bg,
+	ZIndex = 14,
+	Parent = LogoIcon,
+})
+
+create("TextLabel", {
+	Size = UDim2.new(1, -56, 0, 18),
+	Position = UDim2.fromOffset(52, 14),
+	BackgroundTransparency = 1,
+	Text = "Soraness Hub",
+	Font = Enum.Font.GothamBold,
+	TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 13,
+	Parent = BrandHeader,
+})
+create("TextLabel", {
+	Size = UDim2.new(1, -56, 0, 14),
+	Position = UDim2.fromOffset(52, 32),
+	BackgroundTransparency = 1,
+	Text = "by You",
+	Font = Enum.Font.Gotham,
+	TextSize = 11,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.SubText,
+	ZIndex = 13,
+	Parent = BrandHeader,
+})
+
+local NavHolder = create("Frame", {
+	Size = UDim2.new(1, -18, 1, -134),
+	Position = UDim2.fromOffset(9, 68),
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+	Parent = Sidebar,
+})
+create("UIListLayout", {
+	Padding = UDim.new(0, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Parent = NavHolder,
+})
+
+-- Профиль снизу сайдбара
+local ProfilePill = create("Frame", {
+	Size = UDim2.new(1, -18, 0, 48),
+	Position = UDim2.new(0, 9, 1, -56),
+	BackgroundColor3 = Theme.Card,
+	ZIndex = 12,
+	Parent = Sidebar,
+})
+corner(ProfilePill, 10)
+stroke(ProfilePill, Theme.Stroke, 1)
+
+local SideAvatar = create("ImageLabel", {
+	Size = UDim2.fromOffset(30, 30),
+	Position = UDim2.fromOffset(9, 9),
+	BackgroundColor3 = Theme.Bg,
+	Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", LocalPlayer.UserId),
+	ZIndex = 13,
+	Parent = ProfilePill,
+})
+corner(SideAvatar, 15)
+
+create("TextLabel", {
+	Size = UDim2.new(1, -50, 0, 16),
+	Position = UDim2.fromOffset(46, 8),
+	BackgroundTransparency = 1,
+	Text = LocalPlayer.DisplayName,
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 13,
+	Parent = ProfilePill,
+})
+create("TextLabel", {
+	Size = UDim2.new(1, -50, 0, 14),
+	Position = UDim2.fromOffset(46, 25),
+	BackgroundTransparency = 1,
+	Text = "[UPD3] Ready",
+	Font = Enum.Font.Gotham,
+	TextSize = 10,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.SubText,
+	ZIndex = 13,
+	Parent = ProfilePill,
+})
+
+-- Правая часть окна
+local RightArea = create("Frame", {
+	Size = UDim2.new(1, -185, 1, 0),
+	Position = UDim2.fromOffset(185, 0),
+	BackgroundTransparency = 1,
+	ZIndex = 11,
+	Parent = Main,
+})
+
+local TopHeader = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 56),
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+	Parent = RightArea,
+})
+attachGhostDrag(TopHeader)
+
+local HeaderTitle = create("TextLabel", {
+	Size = UDim2.new(1, -90, 1, 0),
+	Position = UDim2.fromOffset(20, 0),
+	BackgroundTransparency = 1,
+	Text = "⌂  Home",
+	Font = Enum.Font.GothamBold,
+	TextSize = 18,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 13,
+	Parent = TopHeader,
+})
+
+-- Кнопка сворачивания в Dynamic Island
+local CollapseBtn = create("TextButton", {
+	Size = UDim2.fromOffset(32, 32),
+	Position = UDim2.new(1, -46, 0.5, -16),
+	BackgroundColor3 = Theme.Card,
+	Text = "↙↗",
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextColor3 = Theme.SubText,
+	AutoButtonColor = false,
+	ZIndex = 14,
+	Parent = TopHeader,
+})
+corner(CollapseBtn, 8)
+stroke(CollapseBtn, Theme.Stroke, 1)
+
+local PagesContainer = create("Frame", {
+	Size = UDim2.new(1, -36, 1, -66),
+	Position = UDim2.fromOffset(18, 56),
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+	Parent = RightArea,
+})
+
+-- =========================================================
+-- 3. DYNAMIC ISLAND (Островок + Hover-полуостров)
+-- =========================================================
+local IslandCompactSize = UDim2.fromOffset(250, 42)
+local IslandExpandedSize = UDim2.fromOffset(470, 195)
+
+local Island = create("TextButton", {
+	Name = "DynamicIsland",
+	Size = IslandCompactSize,
+	Position = State.IslandPos,
+	BackgroundColor3 = Color3.fromRGB(10, 10, 11),
+	Text = "",
+	AutoButtonColor = false,
+	ClipsDescendants = true,
+	Visible = false,
+	ZIndex = 40,
+	Parent = Gui,
+})
+corner(Island, 21)
+stroke(Island, Theme.Stroke, 1)
+
+-- Компактный слой островка (когда не наведена мышь)
+local IslandMini = create("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	ZIndex = 41,
+	Parent = Island,
+})
+
+local MiniLogo = create("Frame", {
+	Size = UDim2.fromOffset(26, 26),
+	Position = UDim2.fromOffset(9, 8),
+	BackgroundColor3 = Theme.Card,
+	ZIndex = 42,
+	Parent = IslandMini,
+})
+corner(MiniLogo, 13)
+create("TextLabel", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Text = "S",
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	TextColor3 = Theme.Text,
+	ZIndex = 43,
+	Parent = MiniLogo,
+})
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(105, 42),
+	Position = UDim2.fromOffset(44, 0),
+	BackgroundTransparency = 1,
+	Text = "Soraness...",
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 42,
+	Parent = IslandMini,
+})
+
+local MiniDot = create("Frame", {
+	Size = UDim2.fromOffset(8, 8),
+	Position = UDim2.fromOffset(152, 17),
+	BackgroundColor3 = Theme.Green,
+	ZIndex = 42,
+	Parent = IslandMini,
+})
+corner(MiniDot, 4)
+
+local MiniTimer = create("TextLabel", {
+	Size = UDim2.fromOffset(72, 42),
+	Position = UDim2.fromOffset(168, 0),
+	BackgroundTransparency = 1,
+	Text = "0m 00s",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 42,
+	Parent = IslandMini,
+})
+
+-- Расширенный слой островка (при наведении мышки)
+local IslandFull = create("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Visible = false,
+	ZIndex = 41,
+	Parent = Island,
+})
+
+local IslAvatar = create("ImageLabel", {
+	Size = UDim2.fromOffset(42, 42),
+	Position = UDim2.fromOffset(18, 16),
+	BackgroundColor3 = Theme.Card,
+	Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", LocalPlayer.UserId),
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+corner(IslAvatar, 12)
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(220, 20),
+	Position = UDim2.fromOffset(72, 17),
+	BackgroundTransparency = 1,
+	Text = LocalPlayer.DisplayName,
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(250, 16),
+	Position = UDim2.fromOffset(72, 38),
+	BackgroundTransparency = 1,
+	Text = "[UPD3] Anime Pixel Legends",
+	Font = Enum.Font.Gotham,
+	TextSize = 11,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.SubText,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+
+local IslTimer = create("TextLabel", {
+	Size = UDim2.fromOffset(110, 20),
+	Position = UDim2.new(1, -128, 0, 17),
+	BackgroundTransparency = 1,
+	Text = "0m 00s",
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Theme.Text,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(110, 14),
+	Position = UDim2.new(1, -128, 0, 38),
+	BackgroundTransparency = 1,
+	Text = "session",
+	Font = Enum.Font.Gotham,
+	TextSize = 10,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Theme.SubText,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+
+-- FPS / PING в полуостровке
+local IslFpsVal = create("TextLabel", {
+	Size = UDim2.fromOffset(120, 22),
+	Position = UDim2.fromOffset(18, 72),
+	BackgroundTransparency = 1,
+	Text = "60 fps",
+	Font = Enum.Font.GothamBold,
+	TextSize = 17,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+create("TextLabel", {
+	Size = UDim2.fromOffset(90, 16),
+	Position = UDim2.fromOffset(118, 76),
+	BackgroundTransparency = 1,
+	Text = "FRAME RATE",
+	Font = Enum.Font.Gotham,
+	TextSize = 9,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Theme.SubText,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+local IslFpsTrack = create("Frame", {
+	Size = UDim2.fromOffset(190, 3),
+	Position = UDim2.fromOffset(18, 99),
+	BackgroundColor3 = Theme.Stroke,
+	BorderSizePixel = 0,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+local IslFpsBar = create("Frame", {
+	Size = UDim2.fromScale(0.8, 1),
+	BackgroundColor3 = Theme.Green,
+	BorderSizePixel = 0,
+	ZIndex = 43,
+	Parent = IslFpsTrack,
+})
+
+local IslPingVal = create("TextLabel", {
+	Size = UDim2.fromOffset(120, 22),
+	Position = UDim2.fromOffset(235, 72),
+	BackgroundTransparency = 1,
+	Text = "90 ms",
+	Font = Enum.Font.GothamBold,
+	TextSize = 17,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+create("TextLabel", {
+	Size = UDim2.fromOffset(90, 16),
+	Position = UDim2.fromOffset(362, 76),
+	BackgroundTransparency = 1,
+	Text = "PING",
+	Font = Enum.Font.Gotham,
+	TextSize = 9,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Theme.SubText,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+local IslPingTrack = create("Frame", {
+	Size = UDim2.fromOffset(217, 3),
+	Position = UDim2.fromOffset(235, 99),
+	BackgroundColor3 = Theme.Stroke,
+	BorderSizePixel = 0,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+local IslPingBar = create("Frame", {
+	Size = UDim2.fromScale(0.4, 1),
+	BackgroundColor3 = Theme.Red,
+	BorderSizePixel = 0,
+	ZIndex = 43,
+	Parent = IslPingTrack,
+})
+
+-- Пилюли Players / Running / Tab в полуостровке
+local function makeIslandPill(x, w)
+	local p = create("Frame", {
+		Size = UDim2.fromOffset(w, 30),
+		Position = UDim2.fromOffset(x, 118),
+		BackgroundColor3 = Theme.Card,
+		ZIndex = 42,
+		Parent = IslandFull,
+	})
+	corner(p, 15)
+	stroke(p, Theme.Stroke, 1)
+	return create("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "",
+		Font = Enum.Font.GothamMedium,
+		TextSize = 11,
+		TextColor3 = Theme.Text,
+		ZIndex = 43,
+		Parent = p,
+	})
+end
+
+local IslPlayersLbl = makeIslandPill(18, 130)
+local IslRunningLbl = makeIslandPill(158, 120)
+local IslTabLbl = makeIslandPill(288, 120)
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(300, 16),
+	Position = UDim2.fromOffset(18, 162),
+	BackgroundTransparency = 1,
+	Text = "Click to open",
+	Font = Enum.Font.Gotham,
+	TextSize = 11,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.SubText,
+	ZIndex = 42,
+	Parent = IslandFull,
+})
+
+-- Анимация Hover на островке (раскрытие полуострова)
+Island.MouseEnter:Connect(function()
+	if not State.Minimized then return end
+	IslandMini.Visible = false
+	IslandFull.Visible = true
+	tween(Island, Smooth, {
+		Size = IslandExpandedSize,
+		Position = UDim2.new(0.5, -IslandExpandedSize.X.Offset / 2, 0, 14),
+	})
+	tween(Island:FindFirstChildOfClass("UICorner"), Smooth, {
+		CornerRadius = UDim.new(0, 26),
+	})
+end)
+
+Island.MouseLeave:Connect(function()
+	if not State.Minimized then return end
+	IslandFull.Visible = false
+	IslandMini.Visible = true
+	tween(Island, Smooth, {
+		Size = IslandCompactSize,
+		Position = UDim2.new(0.5, -IslandCompactSize.X.Offset / 2, 0, 14),
+	})
+	tween(Island:FindFirstChildOfClass("UICorner"), Smooth, {
+		CornerRadius = UDim.new(0, 21),
+	})
+end)
+
+-- Сворачивание главного окна в островок и разворачивание обратно
+local function minimizeToIsland()
+	if State.Minimized then return end
+	State.Minimized = true
+	Ghost.Visible = false
+
+	local t = tween(Main, Smooth, {
+		Size = IslandCompactSize,
+		Position = UDim2.new(0.5, -IslandCompactSize.X.Offset / 2, 0, 14),
+		BackgroundTransparency = 1,
+	})
+	t.Completed:Connect(function()
+		if State.Minimized then
+			Main.Visible = false
+			Main.BackgroundTransparency = 0
+			IslandMini.Visible = true
+			IslandFull.Visible = false
+			Island.Size = IslandCompactSize
+			Island.Position = UDim2.new(0.5, -IslandCompactSize.X.Offset / 2, 0, 14)
+			Island.Visible = true
+		end
+	end)
+end
+
+local function restoreFromIsland()
+	if not State.Minimized then return end
+	State.Minimized = false
+	Island.Visible = false
+	Main.Size = IslandExpandedSize
+	Main.Position = UDim2.new(0.5, -IslandExpandedSize.X.Offset / 2, 0, 14)
+	Main.Visible = true
+
+	tween(Main, Smooth, {
+		Size = UDim2.fromOffset(State.MainSize.X, State.MainSize.Y),
+		Position = State.SavedPos,
+	})
+end
+
+CollapseBtn.MouseButton1Click:Connect(minimizeToIsland)
+Island.MouseButton1Click:Connect(restoreFromIsland)
+
+-- =========================================================
+-- 4. ВКЛАДКИ И КОНТЕНТ
+-- =========================================================
+local Pages = {}
+local NavButtons = {}
+
+local function createPage(name)
+	local p = create("ScrollingFrame", {
+		Name = name,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Theme.Stroke,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Visible = false,
+		ZIndex = 13,
+		Parent = PagesContainer,
+	})
+	Pages[name] = p
+	return p
+end
+
+local TabDefs = {
+	{ Name = "Home", Icon = "⌂" },
+	{ Name = "Play", Icon = "⚔" },
+	{ Name = "Fighters", Icon = "★" },
+	{ Name = "Rewards", Icon = "❖" },
+	{ Name = "Settings", Icon = "⚙" },
+}
+
+local function switchTab(name, icon)
+	State.CurrentTab = name
+	HeaderTitle.Text = icon .. "  " .. name
+	IslTabLbl.Text = "Tab  " .. name
+	for tabName, page in pairs(Pages) do
+		page.Visible = (tabName == name)
+	end
+	for tabName, item in pairs(NavButtons) do
+		local active = (tabName == name)
+		tween(item.Btn, Fast, {
+			BackgroundColor3 = active and Theme.Card or Theme.Sidebar,
+			TextColor3 = active and Theme.Text or Theme.SubText,
+		})
+		item.Bar.Visible = active
+	end
+end
+
+for i, info in ipairs(TabDefs) do
+	createPage(info.Name)
+	local btn = create("TextButton", {
+		LayoutOrder = i,
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundColor3 = Theme.Sidebar,
+		Text = string.format("    %s   %s", info.Icon, info.Name),
+		Font = Enum.Font.GothamMedium,
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Theme.SubText,
+		AutoButtonColor = false,
+		ZIndex = 13,
+		Parent = NavHolder,
+	})
+	corner(btn, 8)
+
+	local bar = create("Frame", {
+		Size = UDim2.new(0, 3, 0, 18),
+		Position = UDim2.new(0, 2, 0.5, -9),
+		BackgroundColor3 = Theme.Text,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 14,
+		Parent = btn,
+	})
+	corner(bar, 2)
+
+	btn.MouseButton1Click:Connect(function()
+		switchTab(info.Name, info.Icon)
+	end)
+	NavButtons[info.Name] = { Btn = btn, Bar = bar }
+end
+
+-- === Вкладка HOME ===
+local HomePage = Pages["Home"]
+create("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = HomePage })
+
+local HeroCard = create("Frame", {
+	LayoutOrder = 1,
+	Size = UDim2.new(1, 0, 0, 170),
+	BackgroundColor3 = Theme.Card,
+	ZIndex = 14,
+	Parent = HomePage,
+})
+corner(HeroCard, 12)
+stroke(HeroCard, Theme.Stroke, 1)
+
+local HomeAvatar = create("ImageLabel", {
+	Size = UDim2.fromOffset(42, 42),
+	Position = UDim2.fromOffset(16, 14),
+	BackgroundColor3 = Theme.Bg,
+	Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", LocalPlayer.UserId),
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+corner(HomeAvatar, 21)
+
+create("TextLabel", {
+	Size = UDim2.fromOffset(250, 20),
+	Position = UDim2.fromOffset(70, 15),
+	BackgroundTransparency = 1,
+	Text = LocalPlayer.DisplayName,
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+create("TextLabel", {
+	Size = UDim2.fromOffset(250, 16),
+	Position = UDim2.fromOffset(70, 36),
+	BackgroundTransparency = 1,
+	Text = "Anime Pixel Legends",
+	Font = Enum.Font.Gotham,
+	TextSize = 11,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.SubText,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+
+local HomeTimer = create("TextLabel", {
+	Size = UDim2.fromOffset(120, 20),
+	Position = UDim2.new(1, -136, 0, 15),
+	BackgroundTransparency = 1,
+	Text = "0m 00s",
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Theme.Text,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+create("TextLabel", {
+	Size = UDim2.fromOffset(120, 14),
+	Position = UDim2.new(1, -136, 0, 36),
+	BackgroundTransparency = 1,
+	Text = "SESSION",
+	Font = Enum.Font.Gotham,
+	TextSize = 9,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Theme.SubText,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+
+local HomeFps = create("TextLabel", {
+	Size = UDim2.fromOffset(140, 22),
+	Position = UDim2.fromOffset(16, 70),
+	BackgroundTransparency = 1,
+	Text = "60 fps",
+	Font = Enum.Font.GothamBold,
+	TextSize = 18,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+local HomeFpsTrack = create("Frame", {
+	Size = UDim2.new(0.45, 0, 0, 3),
+	Position = UDim2.fromOffset(16, 112),
+	BackgroundColor3 = Theme.Stroke,
+	BorderSizePixel = 0,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+local HomeFpsBar = create("Frame", {
+	Size = UDim2.fromScale(0.8, 1),
+	BackgroundColor3 = Theme.Green,
+	BorderSizePixel = 0,
+	ZIndex = 16,
+	Parent = HomeFpsTrack,
+})
+
+local HomePing = create("TextLabel", {
+	Size = UDim2.fromOffset(140, 22),
+	Position = UDim2.new(0.5, 16, 0, 70),
+	BackgroundTransparency = 1,
+	Text = "90 ms",
+	Font = Enum.Font.GothamBold,
+	TextSize = 18,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Theme.Text,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+local HomePingTrack = create("Frame", {
+	Size = UDim2.new(0.45, 0, 0, 3),
+	Position = UDim2.new(0.5, 16, 0, 112),
+	BackgroundColor3 = Theme.Stroke,
+	BorderSizePixel = 0,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+local HomePingBar = create("Frame", {
+	Size = UDim2.fromScale(0.4, 1),
+	BackgroundColor3 = Theme.Red,
+	BorderSizePixel = 0,
+	ZIndex = 16,
+	Parent = HomePingTrack,
+})
+
+local HomePlayersPill = create("Frame", {
+	Size = UDim2.fromOffset(130, 26),
+	Position = UDim2.fromOffset(16, 130),
+	BackgroundColor3 = Theme.Bg,
+	ZIndex = 15,
+	Parent = HeroCard,
+})
+corner(HomePlayersPill, 13)
+stroke(HomePlayersPill, Theme.Stroke, 1)
+local HomePlayersText = create("TextLabel", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Text = "Players 1/24",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 11,
+	TextColor3 = Theme.Text,
+	ZIndex = 16,
+	Parent = HomePlayersPill,
+})
+
+-- =========================================================
+-- 5. POP-OUT / DOCK КАРТОЧКИ НА ВКЛАДКЕ PLAY (КАК НА СКРИНЕ 4)
+-- =========================================================
+local PlayPage = Pages["Play"]
+
+local LeftCol = create("Frame", {
+	Size = UDim2.new(0.5, -6, 0, 420),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+	Parent = PlayPage,
+})
+create("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = LeftCol })
+
+local RightCol = create("Frame", {
+	Size = UDim2.new(0.5, -6, 0, 420),
+	Position = UDim2.new(0.5, 6, 0, 0),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+	Parent = PlayPage,
+})
+create("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = RightCol })
+
+local function updateRunningCount(delta)
+	State.RunningCount = math.max(0, State.RunningCount + delta)
+	IslRunningLbl.Text = "Running  " .. tostring(State.RunningCount)
+end
+
+-- Конструктор открепляемой карточки (Pop-out Card)
+local function createDockableModule(parentCol, order, title, icon, height)
+	local poppedOut = false
+
+	-- Заглушка в основном меню, когда карточка откреплена
+	local DockPlaceholder = create("TextButton", {
+		LayoutOrder = order,
+		Size = UDim2.new(1, 0, 0, 40),
+		BackgroundColor3 = Theme.Card,
+		Text = title .. "  •  popped out, click to dock",
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
+		TextColor3 = Theme.SubText,
+		AutoButtonColor = false,
+		Visible = false,
+		ZIndex = 14,
+		Parent = parentCol,
+	})
+	corner(DockPlaceholder, 10)
+	stroke(DockPlaceholder, Theme.Stroke, 1)
+
+	-- Сама карточка модуля
+	local Card = create("Frame", {
+		LayoutOrder = order,
+		Size = UDim2.new(1, 0, 0, height),
+		BackgroundColor3 = Theme.Card,
+		ClipsDescendants = true,
+		ZIndex = 20,
+		Parent = parentCol,
+	})
+	corner(Card, 12)
+	stroke(Card, Theme.Stroke, 1)
+
+	local CardHeader = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 40),
+		BackgroundTransparency = 1,
+		ZIndex = 21,
+		Parent = Card,
+	})
+
+	create("TextLabel", {
+		Size = UDim2.new(1, -70, 1, 0),
+		Position = UDim2.fromOffset(14, 0),
+		BackgroundTransparency = 1,
+		Text = icon .. "  " .. title,
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Theme.Text,
+		ZIndex = 22,
+		Parent = CardHeader,
+	})
+
+	-- Кнопка открепления / возврата на место (⧉)
+	local PopBtn = create("TextButton", {
+		Size = UDim2.fromOffset(26, 26),
+		Position = UDim2.new(1, -34, 0.5, -13),
+		BackgroundColor3 = Theme.Pill,
+		Text = "⧉",
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		TextColor3 = Theme.SubText,
+		AutoButtonColor = false,
+		ZIndex = 23,
+		Parent = CardHeader,
+	})
+	corner(PopBtn, 6)
+
+	local Body = create("Frame", {
+		Size = UDim2.new(1, -28, 1, -46),
+		Position = UDim2.fromOffset(14, 42),
+		BackgroundTransparency = 1,
+		ZIndex = 21,
+		Parent = Card,
+	})
+	create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = Body })
+
+	-- Перетаскивание откреплённой карточки по экрану
+	local dragging, dragStart, startPos
+	CardHeader.InputBegan:Connect(function(input)
+		if poppedOut and input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			dragStart = input.Position
+			startPos = Card.Position
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and poppedOut and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local delta = input.Position - dragStart
+			Card.Position = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = false
+		end
+	end)
+
+	local function dockBack()
+		if not poppedOut then return end
+		poppedOut = false
+		DockPlaceholder.Visible = false
+		PopBtn.Text = "⧉"
+		Card.Parent = parentCol
+		Card.Size = UDim2.new(1, 0, 0, height)
+		Card.ZIndex = 20
+	end
+
+	local function popOut()
+		if poppedOut then
+			dockBack()
+			return
+		end
+		poppedOut = true
+		local absPos = Card.AbsolutePosition
+		DockPlaceholder.Visible = true
+		PopBtn.Text = "↙"
+
+		-- Переносим карточку прямо в ScreenGui, чтобы при сворачивании Main она оставалась на экране!
+		Card.Parent = Gui
+		Card.Size = UDim2.fromOffset(290, height)
+		Card.Position = UDim2.fromOffset(absPos.X, absPos.Y)
+		Card.ZIndex = 30
+
+		tween(Card, Smooth, {
+			Position = UDim2.fromOffset(math.max(20, absPos.X - 180), absPos.Y),
+		})
+	end
+
+	PopBtn.MouseButton1Click:Connect(popOut)
+	DockPlaceholder.MouseButton1Click:Connect(dockBack)
+
+	-- Хелперы элементов внутри карточки
+	local ModuleAPI = {}
+
+	function ModuleAPI:AddStatus()
+		local lbl = create("TextLabel", {
+			LayoutOrder = 1,
+			Size = UDim2.new(1, 0, 0, 28),
+			BackgroundTransparency = 1,
+			Text = "Status\nOff",
+			Font = Enum.Font.Gotham,
+			TextSize = 11,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Theme.SubText,
+			ZIndex = 22,
+			Parent = Body,
+		})
+		return function(text)
+			lbl.Text = "Status\n" .. text
+		end
+	end
+
+	function ModuleAPI:AddToggle(orderIdx, text, callback)
+		local enabled = false
+		local row = create("Frame", {
+			LayoutOrder = orderIdx,
+			Size = UDim2.new(1, 0, 0, 30),
+			BackgroundTransparency = 1,
+			ZIndex = 22,
+			Parent = Body,
+		})
+		create("TextLabel", {
+			Size = UDim2.new(1, -60, 1, 0),
+			BackgroundTransparency = 1,
+			Text = text,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Theme.Text,
+			ZIndex = 23,
+			Parent = row,
+		})
+
+		local pill = create("TextButton", {
+			Size = UDim2.fromOffset(48, 22),
+			Position = UDim2.new(1, -48, 0.5, -11),
+			BackgroundColor3 = Theme.Pill,
+			Text = "OFF",
+			Font = Enum.Font.GothamBold,
+			TextSize = 9,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			TextColor3 = Theme.SubText,
+			AutoButtonColor = false,
+			ZIndex = 23,
+			Parent = row,
+		})
+		corner(pill, 11)
+		stroke(pill, Theme.Stroke, 1)
+
+		local knob = create("Frame", {
+			Size = UDim2.fromOffset(14, 14),
+			Position = UDim2.fromOffset(4, 4),
+			BackgroundColor3 = Theme.SubText,
+			ZIndex = 24,
+			Parent = pill,
+		})
+		corner(knob, 7)
+
+		pill.MouseButton1Click:Connect(function()
+			enabled = not enabled
+			updateRunningCount(enabled and 1 or -1)
+			pill.Text = enabled and "ON   " or "OFF"
+			pill.TextXAlignment = enabled and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+			tween(pill, Fast, {
+				BackgroundColor3 = enabled and Theme.Green or Theme.Pill,
+				TextColor3 = enabled and Theme.Bg or Theme.SubText,
+			})
+			tween(knob, Fast, {
+				Position = enabled and UDim2.fromOffset(30, 4) or UDim2.fromOffset(4, 4),
+				BackgroundColor3 = enabled and Theme.Bg or Theme.SubText,
+			})
+			if callback then
+				task.spawn(callback, enabled)
+			end
+		end)
+	end
+
+	return ModuleAPI
+end
+
+-- Создаём открепляемые карточки как на скриншоте 4
+local RaidMod = createDockableModule(LeftCol, 1, "Raid", "⚔", 130)
+local setRaidStatus = RaidMod:AddStatus()
+RaidMod:AddToggle(2, "Auto Raid", function(on)
+	setRaidStatus(on and "Running Raid..." or "Off")
+end)
+
+local ElemMod = createDockableModule(LeftCol, 2, "Elemental Rush", "⚡", 170)
+local setElemStatus = ElemMod:AddStatus()
+ElemMod:AddToggle(2, "Auto Elemental Rush", function(on)
+	setElemStatus(on and "Farming Rush..." or "Off")
+end)
+ElemMod:AddToggle(3, "Use Elemental Keys", function(on)
+	print("Use Keys:", on)
+end)
+
+local StoryMod = createDockableModule(RightCol, 1, "Story", "❖", 170)
+local setStoryStatus = StoryMod:AddStatus()
+StoryMod:AddToggle(2, "Auto Story", function(on)
+	setStoryStatus(on and "Progressing..." or "Off")
+end)
+StoryMod:AddToggle(3, "Auto Next Stage", function(on)
+	print("Auto Next:", on)
+end)
+
+-- =========================================================
+-- 6. ЖИВОЕ ОБНОВЛЕНИЕ МЕТРИК (FPS, PING, SESSION)
+-- =========================================================
+local startTime = os.clock()
+local frames = 0
+local lastTick = os.clock()
+
+RunService.RenderStepped:Connect(function()
+	frames += 1
+	local now = os.clock()
+	if now - lastTick >= 0.5 then
+		local fps = math.floor(frames / (now - lastTick))
+		frames = 0
+		lastTick = now
+
+		local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+		local elapsed = math.floor(now - startTime)
+		local timeStr = string.format("%dm %02ds", math.floor(elapsed / 60), elapsed % 60)
+		local plrStr = string.format("Players %d/%d", #Players:GetPlayers(), Players.MaxPlayers)
+
+		-- Главное окно
+		HomeTimer.Text = timeStr
+		HomeFps.Text = fps .. " fps"
+		HomePing.Text = ping .. " ms"
+		HomePlayersText.Text = plrStr
+		HomeFpsBar.Size = UDim2.fromScale(math.clamp(fps / 60, 0.05, 1), 1)
+		HomePingBar.Size = UDim2.fromScale(math.clamp(ping / 250, 0.05, 1), 1)
+
+		-- Островок и полуостров
+		MiniTimer.Text = timeStr
+		IslTimer.Text = timeStr
+		IslFpsVal.Text = fps .. " fps"
+		IslPingVal.Text = ping .. " ms"
+		IslPlayersLbl.Text = plrStr
+		IslFpsBar.Size = UDim2.fromScale(math.clamp(fps / 60, 0.05, 1), 1)
+		IslPingBar.Size = UDim2.fromScale(math.clamp(ping / 250, 0.05, 1), 1)
+	end
+end)
+
+switchTab("Home", "⌂")
+IslRunningLbl.Text = "Running  0"
